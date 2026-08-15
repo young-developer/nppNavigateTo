@@ -10,6 +10,7 @@ namespace NavigateTo.Plugin.Namespace
         public AboutForm()
         {
             InitializeComponent();
+            this.KeyPreview = true;
             Title.Text = $"NavigateTo v{MiscUtils.AssemblyVersionString()}";
             FormStyle.ApplyStyle(this, true, Main.notepad.IsDarkModeEnabled());
         }
