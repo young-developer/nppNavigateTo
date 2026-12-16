@@ -17,6 +17,13 @@ configuration:
     - Release
     - Debug
 
+for:
+-
+  matrix:
+    only:
+      - configuration: Debug
+  skip_tags: true
+
 install:
     - if "%platform%"=="x64" set archi=amd64
     - if "%platform%"=="x64" set platform_input=x64
