@@ -195,7 +195,9 @@ namespace NavigateTo.Plugin.Namespace
                     if (bufferId == IntPtr.Zero)
                         continue;
 
-                    StringBuilder path = new StringBuilder(Win32.MAX_PATH);
+                    // the message takes no length parameter and writes straight into the buffer;
+                    // 32768 covers extended-length paths (max 32767 chars + null)
+                    StringBuilder path = new StringBuilder(32768);
                     Win32.SendMessage(PluginBase.nppData._nppHandle, (uint)NppMsg.NPPM_GETFULLPATHFROMBUFFERID,
                         bufferId, path);
                     string filePath = path.ToString();
@@ -843,6 +845,7 @@ namespace NavigateTo.Plugin.Namespace
                 Win32.SendMessage(PluginBase.nppData._nppHandle, (uint)NppMsg.NPPM_DMMHIDE, 0, Handle);
                 Win32.SendMessage(PluginBase.nppData._nppHandle, (uint)NppMsg.NPPM_SETMENUITEMCHECK,
                     PluginBase._funcItems.Items[0]._cmdID, 0);
+                Main.panelShown = false;
             }
         }
 
