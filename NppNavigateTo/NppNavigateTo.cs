@@ -79,6 +79,10 @@ namespace Kbg.NppPluginNET
                 case (uint)NppMsg.NPPN_WORDSTYLESUPDATED:
                     NavigateTo.Plugin.Namespace.Main.RestyleEverything();
                     return;
+                // dark mode was enabled/disabled, so update form colors
+                case (uint)NppMsg.NPPN_DARKMODECHANGED:
+                    NavigateTo.Plugin.Namespace.Main.RestyleEverything();
+                    return;
             }
         }
 

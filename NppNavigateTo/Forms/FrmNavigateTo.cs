@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -178,37 +179,35 @@ namespace NavigateTo.Plugin.Namespace
             FileList.Clear();
             int firstViewCount =
                 (int)Win32.SendMessage(PluginBase.nppData._nppHandle, (uint)NppMsg.NPPM_GETNBOPENFILES, 0, 1);
-            var viewCount = firstViewCount;
-
             int secondViewCount =
                 (int)Win32.SendMessage(PluginBase.nppData._nppHandle, (uint)NppMsg.NPPM_GETNBOPENFILES, 0, 2);
-            viewCount += secondViewCount;
 
-            if (viewCount > 0)
+            // NPPM_GETOPENFILENAMES was deprecated in Notepad++ 8.8.2 after being identified as an
+            // intermittent 64-bit crash source (https://github.com/notepad-plus-plus/notepad-plus-plus/issues/15997);
+            // enumerate documents through the supported buffer-ID messages instead.
+            for (int view = 0; view <= 1; view++)
             {
-                using (ClikeStringArray cStrArray =
-                       new ClikeStringArray(viewCount, Win32.MAX_PATH))
+                int viewCount = view == 0 ? firstViewCount : secondViewCount;
+                for (int pos = 0; pos < viewCount; pos++)
                 {
-                    if (Win32.SendMessage(PluginBase.nppData._nppHandle, (uint)NppMsg.NPPM_GETOPENFILENAMES,
-                            cStrArray.NativePointer, viewCount) != IntPtr.Zero)
+                    IntPtr bufferId = Win32.SendMessage(PluginBase.nppData._nppHandle,
+                        (uint)NppMsg.NPPM_GETBUFFERIDFROMPOS, pos, view);
+                    if (bufferId == IntPtr.Zero)
+                        continue;
+
+                    StringBuilder path = new StringBuilder(Win32.MAX_PATH);
+                    Win32.SendMessage(PluginBase.nppData._nppHandle, (uint)NppMsg.NPPM_GETFULLPATHFROMBUFFERID,
+                        bufferId, path);
+                    string filePath = path.ToString();
+
+                    bool isPhantomFile = pos == 0
+                                           && viewCount == 1
+                                           && filePath.Contains("new ");
+
+                    if (!isPhantomFile)
                     {
-                        for (int index = 0; index < viewCount; index++)
-                        {
-                            int view = (index >= firstViewCount) ? 1 : 0;
-                            int pos = (index < firstViewCount) ? index : index - (firstViewCount);
-                            IntPtr bufferId = Win32.SendMessage(PluginBase.nppData._nppHandle,
-                                (uint)NppMsg.NPPM_GETBUFFERIDFROMPOS, pos, view);
-
-                            bool isPhantomFile = pos == 0
-                                                   && ((secondViewCount == 1 && view == 1) || (firstViewCount == 1 && view == 0))
-                                                   && cStrArray.ManagedStringsUnicode[index].Contains("new ");
-
-                            if (bufferId != IntPtr.Zero && !isPhantomFile)
-                            {
-                                FileList.Add(new FileModel(Path.GetFileName(cStrArray.ManagedStringsUnicode[index]),
-                                    cStrArray.ManagedStringsUnicode[index], pos, bufferId.ToInt64(), TABS, view));
-                            }
-                        }
+                        FileList.Add(new FileModel(Path.GetFileName(filePath), filePath, pos,
+                            bufferId.ToInt64(), TABS, view));
                     }
                 }
             }
