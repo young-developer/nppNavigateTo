@@ -30,6 +30,12 @@ Testing fuzzy search
 =========================
 ");
             FuzzyTester.Test();
+
+            MiscUtils.AddLine(@"=========================
+Testing close target resolution
+=========================
+");
+            CloseTargetResolverTester.Test();
         }
     }
 }

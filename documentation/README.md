@@ -97,5 +97,8 @@ Examples:
 * Grid Background - background of grid without rows
 * Row Background - color of rows
 
+## Known limitations
+* Closing several selected tabs takes a moment for each tab: Notepad++ has no way to close a set of documents without activating them one by one, so every selected tab is switched to before it is closed, and a tab with unsaved changes also waits for the "save changes?" answer. The total delay grows with the number of tabs being closed and how many of them have unsaved changes. This is a Notepad++ limitation, not a bug in NavigateTo.
+
 
 

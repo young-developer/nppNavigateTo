@@ -73,6 +73,7 @@
       <DependentUpon>AboutForm.cs</DependentUpon>
     </Compile>
     <Compile Include="Glob.cs" />
+    <Compile Include="CloseTargetResolver.cs" />
     <Compile Include="PluginInfrastructure\ClikeStringArray.cs" />
     <Compile Include="PluginInfrastructure\DarkMode.cs" />
     <Compile Include="PluginInfrastructure\DllExport\DllExportAttribute.cs">
@@ -165,6 +166,7 @@
     <Compile Include="Settings.cs" />
     <Compile Include="FormStyle.cs" />
     <Compile Include="Tests\GlobTester.cs" />
+    <Compile Include="Tests\CloseTargetResolverTester.cs" />
     <Compile Include="Tests\FuzzyTester.cs" />
     <Compile Include="MiscUtils.cs" />
     <Compile Include="Tests\TestRunner.cs" />

@@ -288,6 +288,8 @@ namespace NavigateTo.Plugin.Namespace
                         newRow.Cells[0].Value = file.FileName;
                         newRow.Cells[1].Value = file.FilePath;
                         newRow.Cells[2].Value = file.Source;
+                        // close-target disambiguation needs the tab's view/position
+                        newRow.Tag = file;
                         return newRow;
                     }).ToArray());
                 }
@@ -307,6 +309,8 @@ namespace NavigateTo.Plugin.Namespace
                         newRow.Cells[0].Value = file.FileName;
                         newRow.Cells[1].Value = file.FilePath;
                         newRow.Cells[2].Value = file.Source;
+                        // close-target disambiguation needs the tab's view/position
+                        newRow.Tag = file;
                         return newRow;
                     }).ToArray());
                 }
@@ -1245,15 +1249,114 @@ namespace NavigateTo.Plugin.Namespace
 
         private void toolStripMenuItemClose_Click(object sender, EventArgs e)
         {
-            foreach (DataGridViewRow selectedRow in dataGridFileList.SelectedRows)
+            // grid rows can be stale (tabs closed elsewhere) and NPP recycles buffer IDs
+            // after close, so resolve every selection against a fresh snapshot and
+            // re-prove the active buffer right before each IDM_FILE_CLOSE
+            var selectedRows = new List<OpenTabInfo>();
+            foreach (DataGridViewRow row in dataGridFileList.SelectedRows)
             {
-                if (selectedRow.Cells[1].Value != null && TABS.Equals(selectedRow.Cells[2].Value))
+                if (!TABS.Equals(row.Cells[2].Value))
+                    continue;
+                var model = row.Tag as FileModel;
+                selectedRows.Add(new OpenTabInfo
                 {
-                    notepad.SwitchToFile(selectedRow.Cells[1].Value.ToString(), true);
-                    Win32.SendMessage(PluginBase.nppData._nppHandle, (uint)NppMsg.NPPM_MENUCOMMAND, 0,
-                        NppMenuCmd.IDM_FILE_CLOSE);
+                    Path = row.Cells[1].Value?.ToString(),
+                    View = model == null ? -1 : model.View,
+                    Index = model == null ? -1 : (int)model.FileIndex,
+                });
+            }
+
+            var openTabs = BuildOpenTabMap();
+            int openTabCount = TotalOpenTabs();
+            StringBuilder path = new StringBuilder(32768);
+            var targets = CloseTargetResolver.Resolve(selectedRows, openTabs);
+            // highest position first within each view, like Notepad++'s own
+            // close-all commands: closing a tab shifts the positions below it
+            targets.Sort((x, y) => y.View != x.View ? y.View.CompareTo(x.View) : y.Index.CompareTo(x.Index));
+            foreach (OpenTabInfo target in targets)
+            {
+                // fresh position lookup before every close: it proves the buffer
+                // still exists and it survives the index shifts caused by earlier closes
+                int posAndView = (int)Win32.SendMessage(PluginBase.nppData._nppHandle,
+                    (uint)NppMsg.NPPM_GETPOSFROMBUFFERID, target.BufferId, target.View);
+                if (posAndView == -1)
+                    continue;
+                Win32.SendMessage(PluginBase.nppData._nppHandle, (uint)NppMsg.NPPM_ACTIVATEDOC,
+                    posAndView >> 30, posAndView & 0x3FFFFFFF);
+                IntPtr current = Win32.SendMessage(PluginBase.nppData._nppHandle,
+                    (uint)NppMsg.NPPM_GETCURRENTBUFFERID, 0, 0);
+                if (current != target.BufferId)
+                    continue;
+
+                path.Clear();
+                if ((int)Win32.SendMessage(PluginBase.nppData._nppHandle,
+                        (uint)NppMsg.NPPM_GETFULLPATHFROMBUFFERID, current, path) == -1 ||
+                    !string.Equals(path.ToString(), target.Path, StringComparison.OrdinalIgnoreCase))
+                    // buffer IDs are raw pointers reused after free: the current buffer's
+                    // name must still match the resolved one ("new N" for untitled tabs)
+                    continue;
+
+                Win32.SendMessage(PluginBase.nppData._nppHandle, (uint)NppMsg.NPPM_MENUCOMMAND,
+                    0, NppMenuCmd.IDM_FILE_CLOSE);
+                // a cancelled save prompt (or a close that otherwise did not happen) leaves
+                // the loop's assumptions false: stop instead of touching further rows
+                if (TotalOpenTabs() != openTabCount - 1)
+                    break;
+                openTabCount--;
+            }
+
+            ReloadFileList();
+            FilterDataGrid("");
+        }
+
+        private Dictionary<string, List<OpenTabInfo>> BuildOpenTabMap()
+        {
+            var map = new Dictionary<string, List<OpenTabInfo>>(StringComparer.OrdinalIgnoreCase);
+            int firstViewCount =
+                (int)Win32.SendMessage(PluginBase.nppData._nppHandle, (uint)NppMsg.NPPM_GETNBOPENFILES, 0, 1);
+            int secondViewCount =
+                (int)Win32.SendMessage(PluginBase.nppData._nppHandle, (uint)NppMsg.NPPM_GETNBOPENFILES, 0, 2);
+            StringBuilder path = new StringBuilder(32768);
+            for (int view = 0; view <= 1; view++)
+            {
+                int viewCount = view == 0 ? firstViewCount : secondViewCount;
+                for (int pos = 0; pos < viewCount; pos++)
+                {
+                    IntPtr bufferId = Win32.SendMessage(PluginBase.nppData._nppHandle,
+                        (uint)NppMsg.NPPM_GETBUFFERIDFROMPOS, pos, view);
+                    if (bufferId == IntPtr.Zero)
+                        continue;
+                    path.Clear();
+                    if ((int)Win32.SendMessage(PluginBase.nppData._nppHandle,
+                            (uint)NppMsg.NPPM_GETFULLPATHFROMBUFFERID, bufferId, path) == -1)
+                        continue;
+                    string filePath = path.ToString();
+                    if (filePath.Length == 0)
+                        continue;
+                    // untitled tabs are keyed by their "new N" label; a name can occur
+                    // twice (same file cloned into both views), so keep every entry
+                    List<OpenTabInfo> entries;
+                    if (!map.TryGetValue(filePath, out entries))
+                    {
+                        entries = new List<OpenTabInfo>();
+                        map[filePath] = entries;
+                    }
+                    entries.Add(new OpenTabInfo
+                    {
+                        Path = filePath,
+                        BufferId = bufferId,
+                        View = view,
+                        Index = pos
+                    });
                 }
             }
+            return map;
+        }
+
+        private int TotalOpenTabs()
+        {
+            return (int)Win32.SendMessage(PluginBase.nppData._nppHandle, (uint)NppMsg.NPPM_GETNBOPENFILES, 0, 1) +
+                   (int)Win32.SendMessage(PluginBase.nppData._nppHandle, (uint)NppMsg.NPPM_GETNBOPENFILES, 0, 2);
         }
 
         private void dataGridFileList_RowPostPaint(object sender, DataGridViewRowPostPaintEventArgs e)
