@@ -37,6 +37,7 @@ namespace NavigateTo.Plugin.Namespace
         private const string CMD = "Cmd";
         private const string FOLDER_TOP = "Top Directory";
         private const string FOLDER_SUB = "Sub Directories";
+        private const int WM_SETREDRAW = 0x000B;
 
         public List<FileModel> FileList { get; set; }
 
@@ -62,6 +63,7 @@ namespace NavigateTo.Plugin.Namespace
         private DispatcherTimer lastKeyPressTimer;
         internal DispatcherTimer reloadTimer;
         private bool _fileListDirty;
+        private long _suppressActivationBufferId = -1;
         private long lastTabEnumerationTicks;
 
 
@@ -266,73 +268,87 @@ namespace NavigateTo.Plugin.Namespace
                 }
             }
 
-            dataGridFileList.Rows.Clear();
-            if (emptyFilter)
+            // Notepad++'s own file-switcher panel pauses painting while it churns
+            // rows, then repaints once (WM_SETREDRAW); layout still runs so the
+            // Fill-mode columns measure correctly, only WM_PAINT is held back
+            Win32.SendMessage(dataGridFileList.Handle, WM_SETREDRAW, 0, 0);
+            try
             {
-                tooManyResultsToHighlight = FileList.Count >= FrmSettings.Settings.GetIntSetting(Settings.maxResultsHighlightingEnabled);
-                dataGridFileList.Rows.AddRange(FileList.ConvertAll<DataGridViewRow>(file =>
+                dataGridFileList.SuspendLayout();
+                dataGridFileList.Rows.Clear();
+                if (emptyFilter)
                 {
-                    DataGridViewRow newRow = new DataGridViewRow();
+                    tooManyResultsToHighlight = FileList.Count >= FrmSettings.Settings.GetIntSetting(Settings.maxResultsHighlightingEnabled);
+                    dataGridFileList.Rows.AddRange(FileList.ConvertAll<DataGridViewRow>(file =>
+                    {
+                        DataGridViewRow newRow = new DataGridViewRow();
 
-                    newRow.CreateCells(dataGridFileList);
+                        newRow.CreateCells(dataGridFileList);
 
-                    newRow.Cells[0].Value = file.FileName;
-                    newRow.Cells[1].Value = file.FilePath;
-                    newRow.Cells[2].Value = file.Source;
-                    return newRow;
-                }).ToArray());
-            }
-            else
-            {
-                //backgroundWorker.CancelAsync(); // cancel the previous filtering
-                //backgroundWorker.RunWorkerAsync(); // filter the file list (run BackgroundWorker_DoWork)
-                FilterEverything(filter);
-                tooManyResultsToHighlight = FilteredFileList.Count >= FrmSettings.Settings.GetIntSetting(Settings.maxResultsHighlightingEnabled);
-
-                dataGridFileList.Rows.AddRange(FilteredFileList.ConvertAll<DataGridViewRow>(file =>
-                {
-                    DataGridViewRow newRow = new DataGridViewRow();
-
-                    newRow.CreateCells(dataGridFileList);
-
-                    newRow.Cells[0].Value = file.FileName;
-                    newRow.Cells[1].Value = file.FilePath;
-                    newRow.Cells[2].Value = file.Source;
-                    return newRow;
-                }).ToArray());
-            }
-
-            highlightWordsSource = searchComboBox.Text.Trim();
-            highlightWords = BuildHighlightWords(highlightWordsSource, IsFuzzyResult);
-
-            //auto sort
-            if (FrmSettings.Settings.GetIntSetting(Settings.sortAfterFilterBy) != -1)
-            {
-                dataGridFileList.Sort(
-                    dataGridFileList.Columns[FrmSettings.Settings.GetIntSetting(Settings.sortAfterFilterBy)],
-                    FrmSettings.Settings.GetIntSetting(Settings.sortOrderAfterFilterBy) == 0
-                        ? ListSortDirection.Ascending
-                        : ListSortDirection.Descending);
-            }
-
-            //restore selection
-            if (SelectedFiles.Count != 0)
-            {
-                var selectedSet = new HashSet<string>(SelectedFiles, StringComparer.OrdinalIgnoreCase);
-                foreach (DataGridViewRow row in dataGridFileList.Rows)
-                {
-                    row.Selected = selectedSet.Contains(row.Cells[1].Value?.ToString());
+                        newRow.Cells[0].Value = file.FileName;
+                        newRow.Cells[1].Value = file.FilePath;
+                        newRow.Cells[2].Value = file.Source;
+                        return newRow;
+                    }).ToArray());
                 }
-            }
+                else
+                {
+                    //backgroundWorker.CancelAsync(); // cancel the previous filtering
+                    //backgroundWorker.RunWorkerAsync(); // filter the file list (run BackgroundWorker_DoWork)
+                    FilterEverything(filter);
+                    tooManyResultsToHighlight = FilteredFileList.Count >= FrmSettings.Settings.GetIntSetting(Settings.maxResultsHighlightingEnabled);
 
-            if (FilteredFileList != null && FilteredFileList.Count != 0 && dataGridFileList.SelectedRows.Count == 0)
+                    dataGridFileList.Rows.AddRange(FilteredFileList.ConvertAll<DataGridViewRow>(file =>
+                    {
+                        DataGridViewRow newRow = new DataGridViewRow();
+
+                        newRow.CreateCells(dataGridFileList);
+
+                        newRow.Cells[0].Value = file.FileName;
+                        newRow.Cells[1].Value = file.FilePath;
+                        newRow.Cells[2].Value = file.Source;
+                        return newRow;
+                    }).ToArray());
+                }
+
+                highlightWordsSource = searchComboBox.Text.Trim();
+                highlightWords = BuildHighlightWords(highlightWordsSource, IsFuzzyResult);
+
+                //auto sort
+                if (FrmSettings.Settings.GetIntSetting(Settings.sortAfterFilterBy) != -1)
+                {
+                    dataGridFileList.Sort(
+                        dataGridFileList.Columns[FrmSettings.Settings.GetIntSetting(Settings.sortAfterFilterBy)],
+                        FrmSettings.Settings.GetIntSetting(Settings.sortOrderAfterFilterBy) == 0
+                            ? ListSortDirection.Ascending
+                            : ListSortDirection.Descending);
+                }
+
+                //restore selection
+                if (SelectedFiles.Count != 0)
+                {
+                    var selectedSet = new HashSet<string>(SelectedFiles, StringComparer.OrdinalIgnoreCase);
+                    foreach (DataGridViewRow row in dataGridFileList.Rows)
+                    {
+                        row.Selected = selectedSet.Contains(row.Cells[1].Value?.ToString());
+                    }
+                }
+
+                if (FilteredFileList != null && FilteredFileList.Count != 0 && dataGridFileList.SelectedRows.Count == 0)
+                {
+                    SelectFirstRow();
+                }
+
+                SelectedFiles.Clear();
+
+                dataGridFileList.TopLeftHeaderCell.Value = dataGridFileList.Rows.Count.ToString();
+            }
+            finally
             {
-                SelectFirstRow();
+                dataGridFileList.ResumeLayout(true);
+                Win32.SendMessage(dataGridFileList.Handle, WM_SETREDRAW, 1, 0);
+                dataGridFileList.Invalidate();
             }
-
-            SelectedFiles.Clear();
-
-            dataGridFileList.TopLeftHeaderCell.Value = dataGridFileList.Rows.Count.ToString();
         }
 
         /// <summary>
@@ -605,13 +621,17 @@ namespace NavigateTo.Plugin.Namespace
                 if (dataGridFileList.SelectedRows.Count == 1)
                 {
                     if (currentMouseOverRow != -1 &&
-                        dataGridFileList.Rows[currentMouseOverRow].Cells[2].Value.Equals(TABS))
+                        Equals(dataGridFileList.Rows[currentMouseOverRow].Cells[2].Value, TABS))
                     {
                         FileModel file = FileList.Find(f =>
                             f.FilePath.Equals(dataGridFileList.Rows[currentMouseOverRow].Cells[1].Value));
-                        Win32.SendMessage(PluginBase.nppData._nppHandle, (uint)NppMsg.NPPM_TRIGGERTABBARCONTEXTMENU,
-                            file.View,
-                            (int)file.FileIndex);
+                        // a stale grid row (file closed since the last rebuild) must do nothing
+                        if (file != null)
+                        {
+                            Win32.SendMessage(PluginBase.nppData._nppHandle, (uint)NppMsg.NPPM_TRIGGERTABBARCONTEXTMENU,
+                                file.View,
+                                (int)file.FileIndex);
+                        }
                     }
                 }
                 else if (dataGridFileList.SelectedRows.Count > 1)
@@ -780,6 +800,7 @@ namespace NavigateTo.Plugin.Namespace
             if (Visible)
             {
                 FilterDataGrid("");
+                SelectRowForActiveDocument();
                 _fileListDirty = false;
             }
             else
@@ -800,6 +821,45 @@ namespace NavigateTo.Plugin.Namespace
         public void StopReloadTimer()
         {
             reloadTimer.Stop();
+        }
+
+        // the BUFFERACTIVATED handler consumes this once (see NppNavigateTo.cs): a
+        // tab activation caused by the panel itself must not trigger a
+        // reload+reselect cycle for the document the grid already reflects
+        public bool ShouldSkipActivationRefresh(long bufferId)
+        {
+            if (bufferId != _suppressActivationBufferId)
+                return false;
+            _suppressActivationBufferId = -1;
+            return true;
+        }
+
+        // mirrors the official FileSwitcher's activateItem: after an event-driven
+        // refresh the selection tracks the active document again, scrolled into view
+        private void SelectRowForActiveDocument()
+        {
+            IntPtr current = Win32.SendMessage(PluginBase.nppData._nppHandle,
+                (uint)NppMsg.NPPM_GETCURRENTBUFFERID, 0, 0);
+            if (current == IntPtr.Zero)
+                return;
+            int activeView = (int)Win32.SendMessage(PluginBase.nppData._nppHandle,
+                (uint)NppMsg.NPPM_GETCURRENTVIEW, 0, 0);
+            FileModel active = FileList.Find(f => TABS.Equals(f.Source) &&
+                                                  f.FileBufferId == current.ToInt64() &&
+                                                  (activeView < 0 || f.View == activeView));
+            if (active == null)
+                return;
+            foreach (DataGridViewRow row in dataGridFileList.Rows)
+            {
+                if (string.Equals(row.Cells[1].Value?.ToString(), active.FilePath, StringComparison.OrdinalIgnoreCase))
+                {
+                    dataGridFileList.MultiSelect = false;
+                    dataGridFileList.Rows[row.Index].Selected = true;
+                    dataGridFileList.CurrentCell = dataGridFileList.Rows[row.Index].Cells[0];
+                    dataGridFileList.MultiSelect = true;
+                    return;
+                }
+            }
         }
 
         private void Search(string text)
@@ -866,7 +926,16 @@ namespace NavigateTo.Plugin.Namespace
                 searchComboBox.Items.Insert(0, currentSearchString);
             }
 
+            // notifications dispatch inside the synchronous NPPM_SWITCHTOFILE, so the
+            // suppression id is consumed by the activation event or reset right after
+            FileModel activatedTab = isTab
+                ? FileList.Find(f => TABS.Equals(f.Source) &&
+                                      string.Equals(f.FilePath, path, StringComparison.OrdinalIgnoreCase))
+                : null;
+            if (activatedTab != null)
+                _suppressActivationBufferId = activatedTab.FileBufferId;
             notepad.SwitchToFile(path, isTab);
+            _suppressActivationBufferId = -1;
             HideWindow(!FrmSettings.Settings.GetBoolSetting(Settings.keepDlgOpen));
         }
 

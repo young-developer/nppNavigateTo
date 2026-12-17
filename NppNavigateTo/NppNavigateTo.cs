@@ -53,6 +53,8 @@ namespace Kbg.NppPluginNET
                     NavigateTo.Plugin.Namespace.Main.frmNavigateTo.SaveSearchHistory();
                     NavigateTo.Plugin.Namespace.Main.isShuttingDown = true;
                     break;
+                 case (uint)NppMsg.NPPN_FILESAVED:
+                case (uint)NppMsg.NPPN_FILEBEFORECLOSE:
                  case (uint)NppMsg.NPPN_FILEOPENED:
                 case (uint)NppMsg.NPPN_FILECLOSED:
                 case (uint)NppMsg.NPPN_FILERENAMED:
@@ -71,6 +73,11 @@ namespace Kbg.NppPluginNET
                         // 2. NavigateTo form doesn't exist yet
                         // a hidden panel still arms the timer so FileList stays current;
                         // the tick defers the grid rebuild until the panel is shown
+                        return;
+                    if (frmNavigateTo.ShouldSkipActivationRefresh(Win32.SendMessage(PluginBase.nppData._nppHandle,
+                            (uint)NppMsg.NPPM_GETCURRENTBUFFERID, 0, 0).ToInt64()))
+                        // the panel itself activated this tab; a reload+reselect cycle would
+                        // just re-render the list it already shows
                         return;
                     // reload the file list whenever you open a file in a different directory
                     if (frmNavigateTo.currentDirectory == null ||
