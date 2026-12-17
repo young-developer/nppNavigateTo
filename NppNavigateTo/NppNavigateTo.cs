@@ -44,7 +44,10 @@ namespace Kbg.NppPluginNET
             switch (notification.Header.Code)
             {
                 case (uint)NppMsg.NPPN_READY:
-                    NavigateTo.Plugin.Namespace.Main.NavigateToDlg();
+                    // if the panel was open at shutdown NPP already ran our command during its
+                    // startup panel-restore, so re-entering the show/hide toggle here would
+                    // hide the panel it just restored
+                    NavigateTo.Plugin.Namespace.Main.EnsureDlgAtStartup();
                     break;
                 case (uint)NppMsg.NPPN_BEFORESHUTDOWN:
                     NavigateTo.Plugin.Namespace.Main.frmNavigateTo.SaveSearchHistory();
@@ -62,11 +65,12 @@ namespace Kbg.NppPluginNET
                     // this makes the editor track the current instance.
                     NavigateTo.Plugin.Namespace.Main.editor = new ScintillaGateway(PluginBase.GetCurrentScintilla());
                     var frmNavigateTo = NavigateTo.Plugin.Namespace.Main.frmNavigateTo;
-                    if (frmNavigateTo == null || !frmNavigateTo.Visible
-                        || NavigateTo.Plugin.Namespace.Main.isShuttingDown)
+                    if (frmNavigateTo == null || NavigateTo.Plugin.Namespace.Main.isShuttingDown)
                         // DO NOT reload file list if:
                         // 1. Notepad++ is shutting down
-                        // 2. NavigateTo form doesn't exist or is not visible
+                        // 2. NavigateTo form doesn't exist yet
+                        // a hidden panel still arms the timer so FileList stays current;
+                        // the tick defers the grid rebuild until the panel is shown
                         return;
                     // reload the file list whenever you open a file in a different directory
                     if (frmNavigateTo.currentDirectory == null ||
@@ -238,7 +242,11 @@ namespace NavigateTo.Plugin.Namespace
             }
             else
             {
-                if (!panelShown)
+                // NPP can hide the panel itself (dock-tab X, another docked tab taking
+                // the container) without touching our flag, so only trust the flag when
+                // the real window agrees it is shown
+                bool actuallyShown = panelShown && Win32.IsWindowVisible(frmNavigateTo.Handle);
+                if (!actuallyShown)
                 {
                     Win32.SendMessage(PluginBase.nppData._nppHandle, (uint)NppMsg.NPPM_DMMSHOW, 0,
                         frmNavigateTo.Handle);
@@ -257,6 +265,28 @@ namespace NavigateTo.Plugin.Namespace
                     panelShown = false;
                 }
             }
+        }
+
+        // NPP re-invokes this plugin's menu command during init when the previous session
+        // ended with the panel visible (config.xml <PluginDlg isVisible="yes">), before
+        // NPPN_READY fires. Re-entering NavigateToDlg would toggle that restored panel away.
+        static internal void EnsureDlgAtStartup()
+        {
+            if (frmNavigateTo == null)
+            {
+                NavigateToDlg();
+                return;
+            }
+            if (isShuttingDown || !FrmSettings.Settings.GetBoolSetting(Settings.keepDlgOpen))
+                return;
+            // a dock sibling restored after us can have taken the container's visible tab
+            if (panelShown && Win32.IsWindowVisible(frmNavigateTo.Handle))
+                return;
+            Win32.SendMessage(PluginBase.nppData._nppHandle, (uint)NppMsg.NPPM_DMMSHOW, 0,
+                frmNavigateTo.Handle);
+            Win32.SendMessage(PluginBase.nppData._nppHandle, (uint)NppMsg.NPPM_SETMENUITEMCHECK,
+                PluginBase._funcItems.Items[idFormNavigateAll]._cmdID, 1);
+            panelShown = true;
         }
 
         static void SettingsDlg()

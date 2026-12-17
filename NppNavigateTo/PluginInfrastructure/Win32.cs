@@ -402,5 +402,11 @@ namespace Kbg.NppPluginNET.PluginInfrastructure
         /// <returns></returns>
         [DllImport("user32")]
         public static extern int GetScrollInfo(IntPtr hwnd, int nBar, ref ScrollInfo scrollInfo);
+
+        /// <summary>
+        /// @see https://msdn.microsoft.com/en-us/library/windows/desktop/ms633501(v=vs.85).aspx
+        /// </summary>
+        [DllImport("user32")]
+        public static extern bool IsWindowVisible(IntPtr hWnd);
     }
 }

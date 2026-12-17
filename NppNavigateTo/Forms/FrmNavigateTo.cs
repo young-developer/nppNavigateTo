@@ -546,8 +546,12 @@ namespace NavigateTo.Plugin.Namespace
 
         void frmNavigateAll_VisibleChanged(object sender, EventArgs e)
         {
+            // NPP raises this for NPP-initiated show/hide (dock tab switch),
+            // so re-sync the plugin's flag with real visibility here
             if (Visible)
             {
+                Main.panelShown = true;
+                hlBrush.Dispose();
                 hlBrush = new SolidBrush(
                     Color.FromArgb(FrmSettings.Settings.GetIntSetting(Settings.highlightColorBackground)));
                 SetColumnsWidth();
@@ -560,6 +564,7 @@ namespace NavigateTo.Plugin.Namespace
                     searchComboBox.Text = "";
                 }
 
+                Main.panelShown = false;
                 Win32.SendMessage(PluginBase.nppData._nppHandle, (uint)NppMsg.NPPM_SETMENUITEMCHECK,
                     PluginBase._funcItems.Items[Main.idFormNavigateAll]._cmdID, 0);
                 hlBrush.Dispose();
@@ -590,8 +595,6 @@ namespace NavigateTo.Plugin.Namespace
 
         private void frmNavigateAll_Load(object sender, EventArgs e)
         {
-            ReloadFileList();
-            FilterDataGrid("");
         }
 
         private void dataGridView1_MouseClick(object sender, MouseEventArgs e)
@@ -766,22 +769,22 @@ namespace NavigateTo.Plugin.Namespace
             reloadTimer.Stop();
             if (Main.isShuttingDown)
                 return;
-            if (!Visible)
-                return;
             if (shouldReloadFiles)
             {
                 shouldReloadFiles = false;
                 currentDirectory = Main.notepad.GetCurrentFileDirectory();
             }
             ReloadFileList();
-            // if dialog visible rerendering on each change is expensive operation 
-            if (FrmSettings.Settings.GetBoolSetting(Settings.keepDlgOpen))
+            // a visible panel must reflect file events right away; only while hidden
+            // the rebuild stays deferred to the unconditional GrabFocus/Enter on show
+            if (Visible)
             {
-                _fileListDirty = true;
+                FilterDataGrid("");
+                _fileListDirty = false;
             }
             else
             {
-                FilterDataGrid("");
+                _fileListDirty = true;
             }
         }
 
