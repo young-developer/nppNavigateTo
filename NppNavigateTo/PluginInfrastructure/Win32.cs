@@ -408,5 +408,8 @@ namespace Kbg.NppPluginNET.PluginInfrastructure
         /// </summary>
         [DllImport("user32")]
         public static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32")]
+        public static extern IntPtr SetFocus(IntPtr hWnd);
     }
 }

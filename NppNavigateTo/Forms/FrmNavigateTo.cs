@@ -124,6 +124,9 @@ namespace NavigateTo.Plugin.Namespace
             reloadTimer.Tick += OnReloadTimerTick;
             nonFuzzyFilterFunc = null;
             InitializeComponent();
+            // ToolStripDropDown.Show does not block, so the multi-select menu has to
+            // hand focus back when it is actually dismissed
+            contextMenuStripMultiSelect.Closed += ContextMenuStripMultiSelectClosed;
             // DoubleBuffered is protected on Control; setting it by reflection
             // keeps the flicker fix out of the designer file.
             typeof(Control)
@@ -635,6 +638,11 @@ namespace NavigateTo.Plugin.Namespace
                             Win32.SendMessage(PluginBase.nppData._nppHandle, (uint)NppMsg.NPPM_TRIGGERTABBARCONTEXTMENU,
                                 file.View,
                                 (int)file.FileIndex);
+                            // the tab menu's TrackPopupMenuEx runs synchronously inside that
+                            // SendMessage, so the menu is gone here and only the editor may
+                            // still hold the focus
+                            if (FrmSettings.Settings.GetBoolSetting(Settings.keepDlgOpen))
+                                FocusSearchBox();
                         }
                     }
                 }
@@ -940,7 +948,12 @@ namespace NavigateTo.Plugin.Namespace
                 _suppressActivationBufferId = activatedTab.FileBufferId;
             notepad.SwitchToFile(path, isTab);
             _suppressActivationBufferId = -1;
-            HideWindow(!FrmSettings.Settings.GetBoolSetting(Settings.keepDlgOpen));
+            bool keepOpen = FrmSettings.Settings.GetBoolSetting(Settings.keepDlgOpen);
+            HideWindow(!keepOpen);
+            // NPP SetFocus-es the editor synchronously inside the switch
+            // (switchEditViewTo grabFocus), so handing focus straight back lands after it
+            if (keepOpen)
+                FocusSearchBox();
         }
 
         private void HideWindow(bool disabled = true)
@@ -1222,6 +1235,45 @@ namespace NavigateTo.Plugin.Namespace
             FilterDataGrid(searchComboBox.Text);
         }
 
+        // focus-only counterpart of GrabFocus: reclaims the caret without the
+        // FilterDataGrid rebuild a plain GrabFocus would trigger.
+        // WinForms Select() only routes focus inside an already-active form, so
+        // escalate to the raw SetFocus NPP itself uses (Window::grabFocus,
+        // DockingCont::selectTab) - same thread/input queue, so it always wins.
+        private void FocusSearchBox()
+        {
+            if (!IsHandleCreated || IsDisposed || !searchComboBox.IsHandleCreated || searchComboBox.IsDisposed)
+                return;
+
+            searchComboBox.Select();
+            if (!searchComboBox.ContainsFocus)
+            {
+                searchComboBox.Focus();
+                if (!searchComboBox.ContainsFocus)
+                {
+                    this.Activate();
+                    Win32.SetFocus(searchComboBox.Handle);
+                }
+            }
+
+            // one deferred repair for focus stolen by handlers that run after we
+            // return (e.g. NPP WM_ACTIVATE re-grabbing the editor)
+            BeginInvoke(new Action(() =>
+            {
+                if (IsDisposed || !IsHandleCreated || !Win32.IsWindowVisible(Handle) ||
+                    !searchComboBox.IsHandleCreated || searchComboBox.IsDisposed)
+                    return;
+                if (!searchComboBox.ContainsFocus)
+                    Win32.SetFocus(searchComboBox.Handle);
+            }));
+        }
+
+        private void ContextMenuStripMultiSelectClosed(object sender, EventArgs e)
+        {
+            if (FrmSettings.Settings.GetBoolSetting(Settings.keepDlgOpen))
+                FocusSearchBox();
+        }
+
         private void dataGridFileList_KeyPress(object sender, KeyPressEventArgs e)
         {
             searchComboBox.Focus();
@@ -1360,6 +1412,7 @@ namespace NavigateTo.Plugin.Namespace
         }
 
         private void dataGridFileList_RowPostPaint(object sender, DataGridViewRowPostPaintEventArgs e)
+        {
         }
     }
 }
