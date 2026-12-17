@@ -28,13 +28,6 @@ namespace NavigateTo.Plugin.Namespace
             if (ctrl == null || ctrl.IsDisposed) return;
             if (!MiscUtils.nppVersionAtLeast8)
                 use_npp_style = false; // trying to follow editor style looks weird for Notepad++ 7.3.3
-            if (ctrl is Form form)
-            {
-                foreach (Form childForm in form.OwnedForms)
-                {
-                    ApplyStyle(childForm, use_npp_style, isDark);
-                }
-            }
             Color backColor = Main.notepad.GetDefaultBackgroundColor();
             Color foreColor = Main.notepad.GetDefaultForegroundColor();
             Color InBetween = Color.FromArgb(
@@ -42,10 +35,35 @@ namespace NavigateTo.Plugin.Namespace
                 foreColor.G / 4 + 3 * backColor.G / 4,
                 foreColor.B / 4 + 3 * backColor.B / 4
             );
-            IntPtr themePtr = Main.notepad.GetDarkModeColors();
-            if (isDark && themePtr != IntPtr.Zero)
+            IntPtr themePtr = isDark ? Main.notepad.GetDarkModeColors() : IntPtr.Zero;
+            try
             {
-                var theme = (DarkModeColors)Marshal.PtrToStructure(themePtr, typeof(DarkModeColors));
+                DarkModeColors? themeValues = themePtr == IntPtr.Zero
+                    ? (DarkModeColors?)null
+                    : (DarkModeColors)Marshal.PtrToStructure(themePtr, typeof(DarkModeColors));
+                ApplyStyleRecursive(ctrl, use_npp_style, isDark, backColor, foreColor, InBetween, themeValues);
+            }
+            finally
+            {
+                if (themePtr != IntPtr.Zero)
+                    Marshal.FreeHGlobal(themePtr);
+            }
+        }
+
+        private static void ApplyStyleRecursive(Control ctrl, bool use_npp_style, bool isDark,
+            Color backColor, Color foreColor, Color InBetween, DarkModeColors? themeValues)
+        {
+            if (ctrl == null || ctrl.IsDisposed) return;
+            if (ctrl is Form form)
+            {
+                foreach (Form childForm in form.OwnedForms)
+                {
+                    ApplyStyleRecursive(childForm, use_npp_style, isDark, backColor, foreColor, InBetween, themeValues);
+                }
+            }
+            if (isDark && themeValues.HasValue)
+            {
+                var theme = themeValues.Value;
                 ctrl.BackColor = NppDarkMode.BGRToColor(theme.Background);
                 ctrl.ForeColor = NppDarkMode.BGRToColor(theme.Text);
                 foreach (Control child in ctrl.Controls)
@@ -55,7 +73,7 @@ namespace NavigateTo.Plugin.Namespace
                     // color of a disabled control. See https://stackoverflow.com/questions/136129/windows-forms-how-do-you-change-the-font-color-for-a-disabled-label
                     var textTheme = child.Enabled ? theme.Text : theme.DisabledText;
                     if (child is GroupBox)
-                        ApplyStyle(child, use_npp_style, isDark);
+                        ApplyStyleRecursive(child, use_npp_style, isDark, backColor, foreColor, InBetween, themeValues);
                     else if (child is Button btn)
                     {
                         btn.BackColor = NppDarkMode.BGRToColor(theme.SofterBackground);
@@ -107,7 +125,6 @@ namespace NavigateTo.Plugin.Namespace
                         child.ForeColor = NppDarkMode.BGRToColor(textTheme);
                     }
                 }
-                Marshal.FreeHGlobal(themePtr);
                 return;
             }
             else if (!use_npp_style || (
@@ -123,7 +140,7 @@ namespace NavigateTo.Plugin.Namespace
                 foreach (Control child in ctrl.Controls)
                 {
                     if (child is GroupBox)
-                        ApplyStyle(child, use_npp_style, isDark);
+                        ApplyStyleRecursive(child, use_npp_style, isDark, backColor, foreColor, InBetween, themeValues);
                     // controls containing text
                     else if (child is TextBox || child is ListBox || child is ComboBox || child is TreeView)
                     {

@@ -42,6 +42,39 @@ namespace NppPluginNET
             return foundFiles;
         }
 
+        public static List<FileModel> FuzzySearchFilenamePreferred(
+            string filter,
+            List<FileModel> fileList,
+            int tolerance)
+        {
+            string lowerFilter = filter.ToLower();
+            int threshold = filter.Length - tolerance;
+            var scored = new List<(FileModel fm, int nameLCS, int pathLCS)>(fileList.Count);
+            foreach (FileModel s in fileList)
+            {
+                int nameLCS = s.FileName.ToLower().LcsLength(lowerFilter);
+                int pathLCS = s.FilePath.ToLower().LcsLength(lowerFilter);
+                if (nameLCS >= threshold || pathLCS >= threshold)
+                    scored.Add((s, nameLCS, pathLCS));
+            }
+
+            List<FileModel> foundFiles = scored
+                .Where(t => t.nameLCS >= threshold)
+                .OrderByDescending(t => t.nameLCS)
+                .Select(t => t.fm)
+                .ToList();
+
+            var existingPaths = new HashSet<string>(foundFiles.Select(f => f.FilePath), StringComparer.OrdinalIgnoreCase);
+            foreach (var t in scored.Where(t => t.pathLCS >= threshold).OrderByDescending(t => t.pathLCS))
+            {
+                if (existingPaths.Add(t.fm.FilePath))
+                {
+                    foundFiles.Add(t.fm);
+                }
+            }
+            return foundFiles;
+        }
+
         public static List<FileModel> FuzzySearch(string filter, List<FileModel> fileList, int tolerance)
         {
             string lowerFilter = filter.ToLower();
@@ -59,25 +92,29 @@ namespace NppPluginNET
             return foundFiles;
         }
 
-        private static int LcsLength(this string a, string b)
+        public static int LcsLength(this string a, string b)
         {
             int m = a.Length;
             int n = b.Length;
             if (m == 0 || n == 0)
                 return 0;
 
-            int[,] C = new int[m + 1, n + 1];
+            int[] prev = new int[n + 1];
+            int[] cur = new int[n + 1];
             for (int i = 1; i <= m; i++)
             {
                 for (int j = 1; j <= n; j++)
                 {
                     if (a[i - 1] == b[j - 1])
-                        C[i, j] = C[i - 1, j - 1] + 1;
+                        cur[j] = prev[j - 1] + 1;
                     else
-                        C[i, j] = Math.Max(C[i, j - 1], C[i - 1, j]);
+                        cur[j] = Math.Max(cur[j - 1], prev[j]);
                 }
+                var swap = prev;
+                prev = cur;
+                cur = swap;
             }
-            return C[m, n];
+            return prev[n];
         }
 
         public static int[] AllIndexesOf(this string str, string substr, bool ignoreCase = false)

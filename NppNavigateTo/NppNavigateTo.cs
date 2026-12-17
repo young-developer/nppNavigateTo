@@ -294,7 +294,10 @@ namespace NavigateTo.Plugin.Namespace
         {
             bool isDark = notepad.IsDarkModeEnabled();
             if (frmNavigateTo != null && !frmNavigateTo.IsDisposed)
+            {
+                frmNavigateTo.InvalidateHighlightMeasurements();
                 FormStyle.ApplyStyle(frmNavigateTo, true, isDark);
+            }
             if (frmSettings != null && !frmSettings.IsDisposed)
                 FormStyle.ApplyStyle(frmSettings, true, isDark);
         }

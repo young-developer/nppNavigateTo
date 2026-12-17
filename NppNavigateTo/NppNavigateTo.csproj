@@ -165,6 +165,7 @@
     <Compile Include="Settings.cs" />
     <Compile Include="FormStyle.cs" />
     <Compile Include="Tests\GlobTester.cs" />
+    <Compile Include="Tests\FuzzyTester.cs" />
     <Compile Include="MiscUtils.cs" />
     <Compile Include="Tests\TestRunner.cs" />
   </ItemGroup>

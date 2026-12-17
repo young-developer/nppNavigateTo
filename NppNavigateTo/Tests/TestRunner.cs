@@ -24,6 +24,12 @@ Testing Glob syntax with cached top directories
 =========================
 ");
             GlobTester.TestCachedTopDirectory();
+
+            MiscUtils.AddLine(@"=========================
+Testing fuzzy search
+=========================
+");
+            FuzzyTester.Test();
         }
     }
 }

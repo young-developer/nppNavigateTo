@@ -60,6 +60,10 @@ namespace NavigateTo.Plugin.Namespace
     /// </summary>
     public class Glob
     {
+        // compiled patterns recur across keystrokes; recompiling them per token re-JITs while typing
+        private static readonly Dictionary<string, Regex> compiledGlobRegexes = new Dictionary<string, Regex>();
+        private const int MaxCachedGlobRegexes = 64;
+
         public int ii;
         public string ErrorMsg;
         public int ErrorPos;
@@ -215,7 +219,13 @@ namespace NavigateTo.Plugin.Namespace
             string pat = sb.ToString();
             try
             {
-                var regex = new Regex(pat, RegexOptions.IgnoreCase | RegexOptions.Compiled);
+                if (!compiledGlobRegexes.TryGetValue(pat, out var regex))
+                {
+                    regex = new Regex(pat, RegexOptions.IgnoreCase | RegexOptions.Compiled);
+                    if (compiledGlobRegexes.Count >= MaxCachedGlobRegexes)
+                        compiledGlobRegexes.Clear();
+                    compiledGlobRegexes[pat] = regex;
+                }
                 globs.Add(pat);
                 return (regex, usesMetacharacters);
             }

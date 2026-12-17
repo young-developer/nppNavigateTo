@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -61,6 +62,7 @@ namespace NavigateTo.Plugin.Namespace
         private DispatcherTimer lastKeyPressTimer;
         internal DispatcherTimer reloadTimer;
         private bool _fileListDirty;
+        private long lastTabEnumerationTicks;
 
 
         /// <summary>
@@ -80,6 +82,19 @@ namespace NavigateTo.Plugin.Namespace
         public int minDirTreeSizeToWarn { get; set; } = 5000;
 
         private bool tooManyResultsToHighlight { get; set; } = false;
+
+        private List<string> highlightWords = new List<string>();
+        private string highlightWordsSource = "";
+        private Dictionary<string, Size> highlightWordWidths;
+        private Font highlightWidthFont;
+        private int highlightWidthMaxWidth = -1;
+        private float highlightWidthDpiX = -1f;
+        private float highlightWidthDpiY = -1f;
+
+        private bool? lastColumnVisibilityThreshold;
+        private float? lastColumnNameWeight;
+        private float? lastColumnPathWeight;
+        private float? lastColumnSourceWeight;
 
         public FrmNavigateTo(IScintillaGateway editor, INotepadPPGateway notepad)
         {
@@ -107,6 +122,11 @@ namespace NavigateTo.Plugin.Namespace
             reloadTimer.Tick += OnReloadTimerTick;
             nonFuzzyFilterFunc = null;
             InitializeComponent();
+            // DoubleBuffered is protected on Control; setting it by reflection
+            // keeps the flicker fix out of the designer file.
+            typeof(Control)
+                .GetProperty("DoubleBuffered", BindingFlags.Instance | BindingFlags.NonPublic)
+                .SetValue(dataGridFileList, true);
             LoadSearchHistory();
             ReloadFileList();
             this.notepad.ReloadMenuItems();
@@ -185,6 +205,9 @@ namespace NavigateTo.Plugin.Namespace
             // NPPM_GETOPENFILENAMES was deprecated in Notepad++ 8.8.2 after being identified as an
             // intermittent 64-bit crash source (https://github.com/notepad-plus-plus/notepad-plus-plus/issues/15997);
             // enumerate documents through the supported buffer-ID messages instead.
+            // the message takes no length parameter and writes straight into the buffer;
+            // 32768 covers extended-length paths (max 32767 chars + null)
+            StringBuilder path = new StringBuilder(32768);
             for (int view = 0; view <= 1; view++)
             {
                 int viewCount = view == 0 ? firstViewCount : secondViewCount;
@@ -195,9 +218,7 @@ namespace NavigateTo.Plugin.Namespace
                     if (bufferId == IntPtr.Zero)
                         continue;
 
-                    // the message takes no length parameter and writes straight into the buffer;
-                    // 32768 covers extended-length paths (max 32767 chars + null)
-                    StringBuilder path = new StringBuilder(32768);
+                    path.Clear();
                     Win32.SendMessage(PluginBase.nppData._nppHandle, (uint)NppMsg.NPPM_GETFULLPATHFROMBUFFERID,
                         bufferId, path);
                     string filePath = path.ToString();
@@ -213,6 +234,7 @@ namespace NavigateTo.Plugin.Namespace
                     }
                 }
             }
+            lastTabEnumerationTicks = DateTime.UtcNow.Ticks;
         }
 
         /// <summary>
@@ -280,6 +302,9 @@ namespace NavigateTo.Plugin.Namespace
                 }).ToArray());
             }
 
+            highlightWordsSource = searchComboBox.Text.Trim();
+            highlightWords = BuildHighlightWords(highlightWordsSource, IsFuzzyResult);
+
             //auto sort
             if (FrmSettings.Settings.GetIntSetting(Settings.sortAfterFilterBy) != -1)
             {
@@ -333,12 +358,12 @@ namespace NavigateTo.Plugin.Namespace
             //Normal index of search
             if (FrmSettings.Settings.GetBoolSetting(Settings.preferFilenameResults))
             {
-                FilteredFileList = FileList.AsParallel()
+                FilteredFileList = FileList
                     .Where(fm => nonFuzzyFilterFunc(fm.FileName))
                     .ToList();
 
                 var existingPaths = new HashSet<string>(FilteredFileList.Select(f => f.FilePath), StringComparer.OrdinalIgnoreCase);
-                foreach (var filePath in FileList.AsParallel()
+                foreach (var filePath in FileList
                     .Where(fm => nonFuzzyFilterFunc(fm.FilePath)))
                 {
                     if (existingPaths.Add(filePath.FilePath))
@@ -349,7 +374,7 @@ namespace NavigateTo.Plugin.Namespace
             }
             else
             {
-                FilteredFileList = FileList.AsParallel()
+                FilteredFileList = FileList
                     .Where(fm => nonFuzzyFilterFunc(fm.FileName) || nonFuzzyFilterFunc(fm.FilePath))
                     .ToList();
             }
@@ -360,17 +385,7 @@ namespace NavigateTo.Plugin.Namespace
                 int fuzzynessTolerance = FrmSettings.Settings.GetIntSetting(Settings.fuzzynessTolerance);
                 if (FrmSettings.Settings.GetBoolSetting(Settings.preferFilenameResults))
                 {
-                    FilteredFileList = SearchUtils.FuzzySearchFileName(filter, FileList, fuzzynessTolerance);
-
-                    var fuzzyPathList = SearchUtils.FuzzySearchFilePath(filter, FileList, fuzzynessTolerance);
-                    var existingPaths = new HashSet<string>(FilteredFileList.Select(f => f.FilePath), StringComparer.OrdinalIgnoreCase);
-                    foreach (var filePath in fuzzyPathList)
-                    {
-                        if (existingPaths.Add(filePath.FilePath))
-                        {
-                            FilteredFileList.Add(filePath);
-                        }
-                    }
+                    FilteredFileList = SearchUtils.FuzzySearchFilenamePreferred(filter, FileList, fuzzynessTolerance);
                 }
                 else
                 {
@@ -482,9 +497,11 @@ namespace NavigateTo.Plugin.Namespace
             }
             filesInCurrentDirectory = SearchCurrentDirectory(searchLevel, nextTimeToRefresh, currentDirectory);
             var existingPaths = new HashSet<string>(FilteredFileList.Select(f => f.FilePath), StringComparer.OrdinalIgnoreCase);
-            foreach (var filePath in filesInCurrentDirectory
-                        .AsParallel().Where(filterFunc)
-                        .ToList())
+            string[] dirFiles = filesInCurrentDirectory;
+            IEnumerable<string> matchedDirFiles = dirFiles.Length > 10_000
+                ? dirFiles.AsParallel().Where(filterFunc)
+                : dirFiles.Where(filterFunc);
+            foreach (var filePath in matchedDirFiles.ToList())
             {
                 if (existingPaths.Add(filePath))
                 {
@@ -497,7 +514,7 @@ namespace NavigateTo.Plugin.Namespace
         private void FilterMenuCommands(Func<string, bool> filterFunc)
         {
             var existingPaths = new HashSet<string>(FilteredFileList.Select(f => f.FilePath), StringComparer.OrdinalIgnoreCase);
-            foreach (var nppMenuCmd in notepad.MainMenuItems.AsParallel()
+            foreach (var nppMenuCmd in notepad.MainMenuItems
                 .Where(e => filterFunc(e.Value))
                 .ToList())
             {
@@ -551,9 +568,24 @@ namespace NavigateTo.Plugin.Namespace
 
         private void SetColumnsWidth()
         {
-            dataGridFileList.Columns[0].FillWeight = FrmSettings.Settings.GetIntSetting(Settings.columnNameWidth);
-            dataGridFileList.Columns[1].FillWeight = FrmSettings.Settings.GetIntSetting(Settings.columnPathWidth);
-            dataGridFileList.Columns[2].FillWeight = FrmSettings.Settings.GetIntSetting(Settings.columnSourceWidth);
+            float nameWeight = FrmSettings.Settings.GetIntSetting(Settings.columnNameWidth);
+            float pathWeight = FrmSettings.Settings.GetIntSetting(Settings.columnPathWidth);
+            float sourceWeight = FrmSettings.Settings.GetIntSetting(Settings.columnSourceWidth);
+            if (lastColumnNameWeight != nameWeight)
+            {
+                dataGridFileList.Columns[0].FillWeight = nameWeight;
+                lastColumnNameWeight = nameWeight;
+            }
+            if (lastColumnPathWeight != pathWeight)
+            {
+                dataGridFileList.Columns[1].FillWeight = pathWeight;
+                lastColumnPathWeight = pathWeight;
+            }
+            if (lastColumnSourceWeight != sourceWeight)
+            {
+                dataGridFileList.Columns[2].FillWeight = sourceWeight;
+                lastColumnSourceWeight = sourceWeight;
+            }
         }
 
         private void frmNavigateAll_Load(object sender, EventArgs e)
@@ -779,7 +811,9 @@ namespace NavigateTo.Plugin.Namespace
                         bool emptyText = string.IsNullOrWhiteSpace(searchComboBox.Text);
                         int minLength = FrmSettings.Settings.GetIntSetting(Settings.minTypeCharLimit);
 
-                        if (emptyText)
+                        if (emptyText &&
+                            DateTime.UtcNow.Ticks - lastTabEnumerationTicks >
+                            FrmSettings.Settings.GetIntSetting(Settings.reloadDelayMs) * TimeSpan.TicksPerMillisecond)
                             ReloadFileList();
                         if (textLength > minLength || emptyText)
                         {
@@ -876,6 +910,9 @@ namespace NavigateTo.Plugin.Namespace
         private void dataGridFileList_Resize(object sender, EventArgs e)
         {
             bool minWidthThreshold = dataGridFileList.Width > FrmSettings.Settings.GetIntSetting(Settings.gridMinWidth);
+            if (lastColumnVisibilityThreshold == minWidthThreshold)
+                return;
+            lastColumnVisibilityThreshold = minWidthThreshold;
             dataGridFileList.Columns[1].Visible = minWidthThreshold;
             dataGridFileList.Columns[2].Visible = minWidthThreshold;
 
@@ -900,22 +937,16 @@ namespace NavigateTo.Plugin.Namespace
                 if (string.IsNullOrWhiteSpace(search))
                     return;
 
-                List<string> filterList;
-                if (IsFuzzyResult)
-                    filterList = search.ToCharArray().Select(c => c.ToString()).Where(x => !string.IsNullOrWhiteSpace(x)).ToList();
-                else
-                {
-                    var words = Regex.Matches(search, "[\\.\\w]+");
-                    filterList = new List<string>();
-                    foreach (Match match in words)
-                        filterList.Add(match.Value);
-                }
+                List<string> filterList = highlightWordsSource == search
+                    ? highlightWords
+                    : BuildHighlightWords(search, IsFuzzyResult);
 
                 if (filterList.Count == 0)
                     return;
 
                 String gridCellValue = e.FormattedValue.ToString();
                 List<Rectangle> rectangleList = new List<Rectangle>();
+                bool paintedBackground = false;
 
                 foreach (var word in filterList)
                 {
@@ -930,8 +961,12 @@ namespace NavigateTo.Plugin.Namespace
                         if (startIndexInCellValue < 0)
                             continue;
 
-                        e.Handled = true;
-                        e.PaintBackground(e.CellBounds, true);
+                        if (!paintedBackground)
+                        {
+                            e.Handled = true;
+                            e.PaintBackground(e.CellBounds, true);
+                            paintedBackground = true;
+                        }
 
                         int indexOfN = gridCellValue.IndexOf("\n", StringComparison.CurrentCultureIgnoreCase);
                         Rectangle hlRect = new Rectangle();
@@ -970,9 +1005,7 @@ namespace NavigateTo.Plugin.Namespace
                             }
                         }
 
-                        String sSearchWord = trimmedWord;
-                        Size s2 = TextRenderer.MeasureText(e.Graphics, sSearchWord, e.CellStyle.Font,
-                            e.CellBounds.Size, TextFormatFlags.TextBoxControl);
+                        Size s2 = MeasureHighlightWord(trimmedWord, e.CellStyle.Font, e.CellBounds.Size, e.Graphics);
                         hlRect.Width = s2.Width - 6;
                         hlRect.Height = s2.Height;
 
@@ -990,6 +1023,45 @@ namespace NavigateTo.Plugin.Namespace
 
                 e.PaintContent(e.CellBounds);
             }
+        }
+
+        public void InvalidateHighlightMeasurements()
+        {
+            highlightWordWidths = null;
+        }
+
+        private static List<string> BuildHighlightWords(string search, bool fuzzy)
+        {
+            if (fuzzy)
+                return search.ToCharArray().Select(c => c.ToString())
+                    .Where(x => !string.IsNullOrWhiteSpace(x)).ToList();
+            var words = Regex.Matches(search, "[\\.\\w]+");
+            var list = new List<string>();
+            foreach (Match match in words)
+                list.Add(match.Value);
+            return list;
+        }
+
+        private Size MeasureHighlightWord(string word, Font font, Size maxSize, Graphics g)
+        {
+            if (highlightWordWidths == null
+                || !ReferenceEquals(highlightWidthFont, font)
+                || highlightWidthMaxWidth != maxSize.Width
+                || highlightWidthDpiX != g.DpiX
+                || highlightWidthDpiY != g.DpiY)
+            {
+                highlightWordWidths = new Dictionary<string, Size>();
+                highlightWidthFont = font;
+                highlightWidthMaxWidth = maxSize.Width;
+                highlightWidthDpiX = g.DpiX;
+                highlightWidthDpiY = g.DpiY;
+            }
+            if (!highlightWordWidths.TryGetValue(word, out Size width))
+            {
+                width = TextRenderer.MeasureText(g, word, font, maxSize, TextFormatFlags.TextBoxControl);
+                highlightWordWidths[word] = width;
+            }
+            return width;
         }
 
         private void dataGridFileList_KeyDown(object sender, KeyEventArgs e)
@@ -1113,14 +1185,6 @@ namespace NavigateTo.Plugin.Namespace
         }
 
         private void dataGridFileList_RowPostPaint(object sender, DataGridViewRowPostPaintEventArgs e)
-        {
-            object o = dataGridFileList.Rows[e.RowIndex].HeaderCell.Value;
-
-            e.Graphics.DrawString(
-                o != null ? o.ToString() : "",
-                dataGridFileList.Font,
-                Brushes.Black,
-                new PointF((float)e.RowBounds.Left + 2, (float)e.RowBounds.Top + 4));
         }
     }
 }
