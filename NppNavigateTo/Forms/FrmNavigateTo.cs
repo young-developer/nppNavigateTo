@@ -625,6 +625,15 @@ namespace NavigateTo.Plugin.Namespace
             if (e.Button == MouseButtons.Right)
             {
                 int currentMouseOverRow = dataGridFileList.HitTest(e.X, e.Y).RowIndex;
+                // the right button never moves a DataGridView selection on its own, so
+                // point the menus at the right-clicked row unless it is already selected
+                if (currentMouseOverRow >= 0 && !dataGridFileList.Rows[currentMouseOverRow].Selected)
+                {
+                    dataGridFileList.MultiSelect = false;
+                    dataGridFileList.MultiSelect = true;
+                    dataGridFileList.Rows[currentMouseOverRow].Selected = true;
+                    dataGridFileList.CurrentCell = dataGridFileList.Rows[currentMouseOverRow].Cells[0];
+                }
                 if (dataGridFileList.SelectedRows.Count == 1)
                 {
                     if (currentMouseOverRow != -1 &&
@@ -642,7 +651,7 @@ namespace NavigateTo.Plugin.Namespace
                             // SendMessage, so the menu is gone here and only the editor may
                             // still hold the focus
                             if (FrmSettings.Settings.GetBoolSetting(Settings.keepDlgOpen))
-                                FocusSearchBox();
+                                FocusGridOnSelectedRow();
                         }
                     }
                 }
@@ -1268,10 +1277,20 @@ namespace NavigateTo.Plugin.Namespace
             }));
         }
 
+        // leaves the caret on the grid at the selected row; typing stays safe because
+        // dataGridFileList_KeyPress forwards characters to the search box
+        private void FocusGridOnSelectedRow()
+        {
+            if (dataGridFileList.SelectedRows.Count == 0)
+                return;
+            dataGridFileList.CurrentCell = dataGridFileList.SelectedRows[0].Cells[0];
+            dataGridFileList.Focus();
+        }
+
         private void ContextMenuStripMultiSelectClosed(object sender, EventArgs e)
         {
             if (FrmSettings.Settings.GetBoolSetting(Settings.keepDlgOpen))
-                FocusSearchBox();
+                FocusGridOnSelectedRow();
         }
 
         private void dataGridFileList_KeyPress(object sender, KeyPressEventArgs e)
